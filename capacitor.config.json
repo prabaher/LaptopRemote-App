@@ -1,0 +1,8 @@
+{
+  "appId": "com.laptopremote.app",
+  "appName": "Laptop Remote",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

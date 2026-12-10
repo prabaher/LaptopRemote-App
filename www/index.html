@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    >
+
+    <title>Laptop Remote V2</title>
+
+    <link
+        rel="stylesheet"
+        href="style.css"
+    >
+
+</head>
+
+
+<body>
+
+    <main class="app">
+
+        <!-- ========================================= -->
+        <!-- HEADER -->
+        <!-- ========================================= -->
+
+        <header class="header">
+
+            <div>
+                <h1>💻 Laptop Remote</h1>
+
+                <p id="hostname">
+                    Connecting...
+                </p>
+            </div>
+
+            <div class="connection">
+
+                <span
+                    id="status-dot"
+                    class="status-dot offline"
+                ></span>
+
+                <span id="status-text">
+                    Connecting
+                </span>
+
+            </div>
+
+        </header>
+
+
+        <!-- ========================================= -->
+        <!-- WEBRTC REMOTE CONNECTION -->
+        <!-- ========================================= -->
+
+        <section class="card rtc-card">
+
+            <div class="section-title">
+                🌐 Internet Connection (WebRTC)
+            </div>
+
+            <div class="rtc-form">
+                <div id="rtc-paired-info" class="rtc-paired-info">
+                    Not paired
+                </div>
+                <div id="rtc-pair-status" class="rtc-pair-status" aria-live="polite"></div>
+
+                <textarea
+                    id="rtc-qr-payload"
+                    class="rtc-input"
+                    rows="2"
+                    placeholder="Paste QR JSON payload to pair"
+                ></textarea>
+                <div class="rtc-actions">
+                    <input
+                        id="rtc-pin"
+                        class="rtc-input"
+                        type="password"
+                        inputmode="numeric"
+                        maxlength="6"
+                        placeholder="6-digit PIN"
+                    >
+                    <input
+                        id="rtc-device-name"
+                        class="rtc-input"
+                        type="text"
+                        placeholder="Device Name"
+                        value="Android Phone"
+                    >
+                </div>
+                <div class="rtc-actions">
+                    <button
+                        id="rtc-scan-btn"
+                        class="rtc-btn"
+                        type="button"
+                        onclick="scanQRCode()"
+                    >
+                        📷 Scan QR
+                    </button>
+                    <button
+                        id="rtc-pair-btn"
+                        class="rtc-btn"
+                        type="button"
+                        onclick="pairWebRTCDevice()"
+                    >
+                        Pair Device
+                    </button>
+                </div>
+                <div class="rtc-actions">
+                    <button
+                        id="rtc-forget-btn"
+                        class="rtc-btn rtc-btn-secondary"
+                        type="button"
+                        onclick="forgetWebRTCDevice()"
+                    >
+                        Forget Device
+                    </button>
+                    <button
+                        id="rtc-connect-btn"
+                        class="rtc-btn"
+                        type="button"
+                        onclick="connectWebRTC()"
+                    >
+                        Connect WebRTC
+                    </button>
+                </div>
+                <div class="rtc-actions">
+                    <button
+                        id="rtc-disconnect-btn"
+                        class="rtc-btn rtc-btn-secondary"
+                        type="button"
+                        onclick="disconnectWebRTC()"
+                    >
+                        Disconnect
+                    </button>
+                </div>
+            </div>
+
+        </section>
+
+
+        <!-- ========================================= -->
+        <!-- MEDIA CONTROLS -->
+        <!-- ========================================= -->
+
+        <section class="card">
+
+            <div class="section-title">
+                🎬 Media Controls
+            </div>
+
+
+            <div class="media-controls">
+
+                <button
+                    class="control-btn"
+                    onclick="sendCommand('VOLDOWN')"
+                >
+                    🔉
+                    <span>Volume -</span>
+                </button>
+
+
+                <button
+                    class="control-btn play-btn"
+                    onclick="sendCommand('PLAY')"
+                >
+                    ⏯️
+                    <span>Play</span>
+                </button>
+
+
+                <button
+                    class="control-btn"
+                    onclick="sendCommand('VOLUP')"
+                >
+                    🔊
+                    <span>Volume +</span>
+                </button>
+
+            </div>
+
+
+            <div class="media-controls">
+
+                <button
+                    class="control-btn"
+                    onclick="sendCommand('BACKWARD')"
+                >
+                    ⏪
+                    <span>Back</span>
+                </button>
+
+
+                <button
+                    class="control-btn"
+                    onclick="sendCommand('FORWARD')"
+                >
+                    ⏩
+                    <span>Forward</span>
+                </button>
+
+            </div>
+
+        </section>
+
+
+        <!-- ========================================= -->
+        <!-- KEYBOARD CONTROLS -->
+        <!-- ========================================= -->
+
+        <section class="card">
+
+            <div class="section-title">
+                ⌨️ Keyboard
+            </div>
+
+
+            <div class="arrow-pad">
+
+                <button
+                    class="arrow-btn"
+                    onclick="sendCommand('UP')"
+                >
+                    ⬆️
+                </button>
+
+
+                <div class="arrow-middle">
+
+                    <button
+                        class="arrow-btn"
+                        onclick="sendCommand('LEFT')"
+                    >
+                        ⬅️
+                    </button>
+
+
+                    <button
+                        class="arrow-btn"
+                        onclick="sendCommand('DOWN')"
+                    >
+                        ⬇️
+                    </button>
+
+
+                    <button
+                        class="arrow-btn"
+                        onclick="sendCommand('RIGHT')"
+                    >
+                        ➡️
+                    </button>
+
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- ========================================= -->
+        <!-- MOUSE CONTROLS -->
+        <!-- ========================================= -->
+
+        <section class="card">
+
+            <div class="section-title">
+                🖱️ Mouse
+            </div>
+
+
+            <div
+                id="touchpad"
+                class="touchpad"
+            >
+
+                <div class="touchpad-label">
+                    Touchpad
+                </div>
+
+
+                <div class="mouse-arrows">
+
+                    <button
+                        onclick="sendCommand('UP_m')"
+                    >
+                        ⬆️
+                    </button>
+
+
+                    <button
+                        onclick="sendCommand('LEFT_m')"
+                    >
+                        ⬅️
+                    </button>
+
+
+                    <button
+                        onclick="sendCommand('DOWN_m')"
+                    >
+                        ⬇️
+                    </button>
+
+
+                    <button
+                        onclick="sendCommand('RIGHT_m')"
+                    >
+                        ➡️
+                    </button>
+
+                </div>
+
+            </div>
+
+
+            <div class="click-controls">
+
+                <button
+                    class="click-btn"
+                    onclick="sendCommand('CLICK')"
+                >
+                    🖱️ Left Click
+                </button>
+
+
+                <button
+                    class="click-btn"
+                    onclick="sendCommand('RIGHT_CLICK')"
+                >
+                    🖱️ Right Click
+                </button>
+
+            </div>
+
+        </section>
+
+
+        <!-- ========================================= -->
+        <!-- WINDOWS CONTROLS -->
+        <!-- ========================================= -->
+
+        <section class="card">
+
+            <div class="section-title">
+                🪟 Windows Controls
+            </div>
+
+
+            <div class="windows-controls">
+
+                <button
+                    class="system-btn"
+                    onclick="sendCommand('MINIMIZE')"
+                >
+                    ➖
+                    <span>Minimize</span>
+                </button>
+
+
+                <button
+                    class="system-btn"
+                    onclick="sendCommand('MAXIMIZE')"
+                >
+                    ➕
+                    <span>Restore</span>
+                </button>
+
+
+                <button
+                    class="system-btn"
+                    onclick="sendCommand('ALT_TAB')"
+                >
+                    🔄
+                    <span>Alt + Tab</span>
+                </button>
+
+            </div>
+
+        </section>
+
+
+        <!-- ========================================= -->
+        <!-- MESSAGE -->
+        <!-- ========================================= -->
+
+        <div
+            id="message"
+            class="message"
+        >
+        </div>
+
+
+        <footer>
+
+            <p>
+                Laptop Remote V2
+            </p>
+
+        </footer>
+
+    </main>
+
+
+    <script
+        src="webrtc_client.js"
+    ></script>
+    <script
+        src="app.js"
+    ></script>
+
+</body>
+
+</html>
