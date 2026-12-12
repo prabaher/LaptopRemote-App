@@ -10,7 +10,7 @@ const templatePath = path.join(rootDir, "templates", "remote.html");
 
 fs.mkdirSync(wwwDir, { recursive: true });
 
-for (const asset of ["style.css", "webrtc_client.js", "app.js"]) {
+for (const asset of ["style.css", "webrtc_client.js", "app.js", "logo.png"]) {
     fs.copyFileSync(path.join(staticDir, asset), path.join(wwwDir, asset));
 }
 

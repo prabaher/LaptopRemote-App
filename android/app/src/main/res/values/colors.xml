@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#010505</color>
+    <color name="colorPrimaryDark">#010505</color>
+    <color name="colorAccent">#59DCDC</color>
+    <color name="brand_black">#010505</color>
+    <color name="brand_deep_teal">#123232</color>
+    <color name="brand_dark_teal">#184140</color>
+    <color name="brand_teal">#266261</color>
+    <color name="brand_medium_teal">#3F9D9D</color>
+    <color name="brand_neon_cyan">#59DCDC</color>
+    <color name="splash_black">#000000</color>
+</resources>

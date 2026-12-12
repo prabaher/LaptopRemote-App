@@ -1,6 +1,7 @@
 package com.laptopremote.app;
 
 import android.Manifest;
+import android.app.Activity;
 import android.content.Intent;
 
 import androidx.activity.result.ActivityResult;
@@ -14,9 +15,7 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
-import com.google.zxing.integration.android.IntentIntegrator;
-import com.google.zxing.integration.android.IntentResult;
-import com.journeyapps.barcodescanner.ScanOptions;
+import com.google.zxing.client.android.Intents;
 
 @CapacitorPlugin(
         name = "QrScanner",
@@ -48,12 +47,7 @@ public class QrScannerPlugin extends Plugin {
     }
 
     private void launchScanner(PluginCall call) {
-        ScanOptions options = new ScanOptions();
-        options.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
-        options.setPrompt("Scan Laptop Remote QR Code");
-        options.setBeepEnabled(false);
-        options.setOrientationLocked(true);
-        Intent intent = options.createScanIntent(getContext());
+        Intent intent = new Intent(getContext(), QrCaptureActivity.class);
         startActivityForResult(call, intent, "handleScanResult");
     }
 
@@ -62,14 +56,19 @@ public class QrScannerPlugin extends Plugin {
         if (call == null) {
             return;
         }
-        IntentResult scanResult = IntentIntegrator.parseActivityResult(result.getResultCode(), result.getData());
         JSObject ret = new JSObject();
-        if (scanResult == null || scanResult.getContents() == null) {
+        Intent data = result.getData();
+        String content = data != null ? data.getStringExtra(Intents.Scan.RESULT) : null;
+        if (result.getResultCode() != Activity.RESULT_OK || content == null) {
             ret.put("cancelled", true);
             ret.put("content", JSObject.NULL);
+            ret.put("cameraStartupMs", 0);
+            ret.put("qrDetectionMs", 0);
         } else {
             ret.put("cancelled", false);
-            ret.put("content", scanResult.getContents());
+            ret.put("content", content);
+            ret.put("cameraStartupMs", data.getLongExtra(QrCaptureActivity.EXTRA_CAMERA_STARTUP_MS, 0L));
+            ret.put("qrDetectionMs", data.getLongExtra(QrCaptureActivity.EXTRA_QR_DETECTION_MS, 0L));
         }
         call.resolve(ret);
     }

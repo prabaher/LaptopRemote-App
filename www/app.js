@@ -36,6 +36,33 @@ const rtcPairStatus =
 const rtcPairBtn =
     document.getElementById("rtc-pair-btn");
 
+const rtcScanBtn =
+    document.getElementById("rtc-scan-btn");
+
+const settingsDeviceDetail =
+    document.getElementById("settings-device-detail");
+
+const settingsSignalingUrl =
+    document.getElementById("settings-signaling-url");
+
+const settingsConnectionState =
+    document.getElementById("settings-connection-state");
+
+let currentTab = "home";
+
+function switchTab(tabName) {
+    const validTabs = ["home", "touchpad", "controls", "settings"];
+    if (!validTabs.includes(tabName)) return;
+    currentTab = tabName;
+
+    document.querySelectorAll(".tab-panel").forEach((panel) => {
+        panel.classList.toggle("active", panel.id === `tab-${tabName}`);
+    });
+    document.querySelectorAll(".nav-item").forEach((item) => {
+        item.classList.toggle("active", item.getAttribute("data-tab") === tabName);
+    });
+}
+
 const isCapacitorNative = Boolean(
     window.Capacitor &&
     typeof window.Capacitor.isNativePlatform === "function" &&
@@ -48,26 +75,42 @@ const isCapacitorNative = Boolean(
 // =====================================================
 
 async function refreshPairedInfo() {
-    if (!rtcPairedInfo || !window.LaptopRemoteRTC) return;
+    if (!window.LaptopRemoteRTC) return;
     try {
         const cred = await window.LaptopRemoteRTC.getSavedCredential();
         if (cred && cred.device_id) {
-            rtcPairedInfo.textContent =
-                `Paired: ${cred.device_name || cred.device_id} (Room: ${cred.room_id})`;
+            const label = `${cred.device_name || cred.device_id}`;
+            if (rtcPairedInfo) {
+                rtcPairedInfo.textContent = `Paired: ${label} · Room ${cred.room_id.slice(0, 8)}…`;
+            }
+            if (settingsDeviceDetail) {
+                settingsDeviceDetail.textContent = `${label} (${cred.device_id})`;
+            }
+            if (settingsSignalingUrl) {
+                settingsSignalingUrl.textContent = cred.signaling_url || "Configured via QR";
+            }
         } else {
-            rtcPairedInfo.textContent = "Not paired";
+            if (rtcPairedInfo) rtcPairedInfo.textContent = "Not paired";
+            if (settingsDeviceDetail) settingsDeviceDetail.textContent = "Not paired";
+            if (settingsSignalingUrl) settingsSignalingUrl.textContent = "Configured via QR";
         }
     } catch (_) {
-        rtcPairedInfo.textContent = "Not paired";
+        if (rtcPairedInfo) rtcPairedInfo.textContent = "Not paired";
+        if (settingsDeviceDetail) settingsDeviceDetail.textContent = "Not paired";
     }
 }
 
 
 async function scanQRCode() {
     if (!window.LaptopRemoteRTC) return;
+    if (rtcScanBtn && rtcScanBtn.disabled) return;
+    if (rtcScanBtn) rtcScanBtn.disabled = true;
+
+    setPairStatus("Opening camera scanner...");
     try {
         const res = await window.LaptopRemoteRTC.scanQRCode();
         if (res.cancelled) {
+            setPairStatus("QR scan cancelled");
             showMessage("QR scan cancelled");
             return;
         }
@@ -77,9 +120,18 @@ async function scanQRCode() {
         if (rtcPinInput) {
             rtcPinInput.focus();
         }
+        const t = res.timings;
+        const timingSummary = t
+            ? ` (cam ${t.cameraStartupMs}ms, scan ${t.qrDetectionMs}ms, check ${t.payloadValidationMs}ms)`
+            : "";
+        setPairStatus(`✓ QR scanned${timingSummary}. Enter PIN and tap Pair Device.`, "success");
         showMessage("✓ QR scanned. Enter PIN and tap Pair Device.");
     } catch (err) {
-        showMessage("⚠ " + (err.message || "QR scan failed"));
+        const reason = err && err.message ? err.message : "QR scan failed";
+        setPairStatus("⚠ " + reason, "error");
+        showMessage("⚠ " + reason);
+    } finally {
+        if (rtcScanBtn) rtcScanBtn.disabled = false;
     }
 }
 
@@ -166,15 +218,25 @@ async function connectWebRTC() {
     await window.LaptopRemoteRTC.connect({
         credential: cred,
         onStatusChange: ({ state, detail, hostname: remoteHost }) => {
-            if (state === "connected") {
+            if (state === "connected" && window.LaptopRemoteRTC.isChannelOpen()) {
                 setOnline(remoteHost || "Laptop (WebRTC)");
-                statusText.textContent = "Connected (P2P)";
+                statusText.textContent = "Connected";
+                if (settingsConnectionState) settingsConnectionState.textContent = "Connected (WebRTC)";
+            } else if (state === "reconnecting") {
+                setConnecting("Reconnecting", "WebRTC");
+                if (settingsConnectionState) settingsConnectionState.textContent = detail || "Reconnecting";
             } else if (state === "connecting" || state === "waiting") {
+                setConnecting("Connecting", "WebRTC");
+                if (settingsConnectionState) settingsConnectionState.textContent = detail || "Connecting";
+            } else if (state === "auth_failed") {
                 setOffline();
-                statusText.textContent = detail || "Connecting";
-                hostname.textContent = "WebRTC";
+                statusText.textContent = "Authentication failed";
+                hostname.textContent = "Check pairing";
+                if (settingsConnectionState) settingsConnectionState.textContent = "Authentication failed";
+                if (detail) showMessage(detail);
             } else {
                 setOffline();
+                if (settingsConnectionState) settingsConnectionState.textContent = detail || "Disconnected";
                 if (detail) {
                     showMessage(detail);
                 }
@@ -204,6 +266,19 @@ if (
             window.LaptopRemoteRTC.handleAppForeground();
         } else {
             window.LaptopRemoteRTC.handleAppBackground();
+        }
+    });
+
+    window.Capacitor.Plugins.App.addListener("backButton", () => {
+        const powerModal = document.getElementById("power-confirm-modal");
+        if (powerModal && !powerModal.hidden) {
+            cancelPowerAction();
+            return;
+        }
+        if (currentTab !== "home") {
+            switchTab("home");
+        } else if (typeof window.Capacitor.Plugins.App.exitApp === "function") {
+            window.Capacitor.Plugins.App.exitApp();
         }
     });
 }
@@ -299,6 +374,131 @@ async function sendCommand(
 
 
 // =====================================================
+// POWER MANAGEMENT CONFIRMATION
+// =====================================================
+
+const POWER_ACTIONS = {
+    SLEEP: {
+        title: "Sleep Laptop",
+        message: "Put your laptop to sleep? Your current remote session will disconnect.",
+        confirmLabel: "Sleep",
+        successMessage: "Sleep command sent — laptop will disconnect"
+    },
+    SHUTDOWN: {
+        title: "Shut Down Laptop",
+        message: "Are you sure you want to shut down your laptop? The remote connection will be lost.",
+        confirmLabel: "Shut Down",
+        successMessage: "Shut Down command sent — connection will close"
+    },
+    RESTART: {
+        title: "Restart Laptop",
+        message: "Restart your laptop? The current remote connection will disconnect.",
+        confirmLabel: "Restart",
+        successMessage: "Restart command sent — laptop will disconnect"
+    }
+};
+
+let pendingPowerAction = null;
+let powerRequestInFlight = false;
+
+function _setPowerButtonsDisabled(disabled) {
+    ["power-sleep-btn", "power-restart-btn", "power-shutdown-btn"].forEach((id) => {
+        const btn = document.getElementById(id);
+        if (btn) btn.disabled = disabled;
+    });
+}
+
+function requestPowerAction(action) {
+    if (powerRequestInFlight) return;
+    const spec = POWER_ACTIONS[action];
+    if (!spec) return;
+
+    const modal = document.getElementById("power-confirm-modal");
+    const titleEl = document.getElementById("power-modal-title");
+    const messageEl = document.getElementById("power-modal-message");
+    const confirmBtn = document.getElementById("power-modal-confirm");
+    const cancelBtn = document.getElementById("power-modal-cancel");
+
+    pendingPowerAction = action;
+    if (titleEl) titleEl.textContent = spec.title;
+    if (messageEl) messageEl.textContent = spec.message;
+    if (confirmBtn) {
+        confirmBtn.textContent = spec.confirmLabel;
+        confirmBtn.disabled = false;
+    }
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (modal) modal.hidden = false;
+}
+
+function cancelPowerAction() {
+    if (powerRequestInFlight) return;
+    pendingPowerAction = null;
+    const modal = document.getElementById("power-confirm-modal");
+    if (modal) modal.hidden = true;
+}
+
+async function confirmPowerAction() {
+    if (powerRequestInFlight || !pendingPowerAction) return;
+    const action = pendingPowerAction;
+    const spec = POWER_ACTIONS[action];
+    if (!spec) return;
+
+    const modal = document.getElementById("power-confirm-modal");
+    const confirmBtn = document.getElementById("power-modal-confirm");
+    const cancelBtn = document.getElementById("power-modal-cancel");
+
+    powerRequestInFlight = true;
+    _setPowerButtonsDisabled(true);
+    if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = "Submitting...";
+    }
+    if (cancelBtn) cancelBtn.disabled = true;
+
+    try {
+        let data;
+        if (window.LaptopRemoteRTC && window.LaptopRemoteRTC.isActive()) {
+            data = await window.LaptopRemoteRTC.sendCommand(action);
+        } else if (isCapacitorNative) {
+            throw new Error("Connect via WebRTC first");
+        } else {
+            const response = await fetch("/control", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ cmd: action })
+            });
+            data = await response.json();
+        }
+
+        if (data && data.success) {
+            if (window.LaptopRemoteRTC && typeof window.LaptopRemoteRTC.markExpectedPowerDisconnect === "function") {
+                window.LaptopRemoteRTC.markExpectedPowerDisconnect(action);
+            }
+            pendingPowerAction = null;
+            if (modal) modal.hidden = true;
+            showMessage("✓ " + spec.successMessage);
+        } else {
+            pendingPowerAction = null;
+            if (modal) modal.hidden = true;
+            showMessage("⚠ " + ((data && data.message) || "Power action failed"));
+        }
+    } catch (error) {
+        pendingPowerAction = null;
+        if (modal) modal.hidden = true;
+        showMessage("⚠ " + (error && error.message ? error.message : "Power action failed"));
+    } finally {
+        powerRequestInFlight = false;
+        _setPowerButtonsDisabled(false);
+        if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = spec.confirmLabel;
+        }
+        if (cancelBtn) cancelBtn.disabled = false;
+    }
+}
+
+
+// =====================================================
 // MESSAGE
 // =====================================================
 
@@ -327,7 +527,8 @@ function showMessage(text) {
 function setOnline(deviceName) {
 
     statusDot.classList.remove(
-        "offline"
+        "offline",
+        "connecting"
     );
 
     statusDot.classList.add(
@@ -339,13 +540,37 @@ function setOnline(deviceName) {
 
     hostname.textContent =
         deviceName || "Laptop";
+
+    if (settingsConnectionState) {
+        settingsConnectionState.textContent = "Connected";
+    }
+}
+
+
+function setConnecting(label, hostLabel) {
+
+    statusDot.classList.remove(
+        "online",
+        "offline"
+    );
+
+    statusDot.classList.add(
+        "connecting"
+    );
+
+    statusText.textContent =
+        label || "Connecting";
+
+    hostname.textContent =
+        hostLabel || "Connecting...";
 }
 
 
 function setOffline() {
 
     statusDot.classList.remove(
-        "online"
+        "online",
+        "connecting"
     );
 
     statusDot.classList.add(
@@ -357,6 +582,10 @@ function setOffline() {
 
     hostname.textContent =
         "Laptop unavailable";
+
+    if (settingsConnectionState) {
+        settingsConnectionState.textContent = "Disconnected";
+    }
 }
 
 

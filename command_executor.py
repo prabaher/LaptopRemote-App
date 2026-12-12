@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import math
+import subprocess
+import sys
+import threading
+import time
 from typing import Any
 
 import pyautogui
@@ -49,12 +54,20 @@ _MOUSE_CLICK_COMMANDS: dict[str, str] = {
     "RIGHT_CLICK": "rightClick",
 }
 
+POWER_COMMANDS: frozenset[str] = frozenset({"SLEEP", "SHUTDOWN", "RESTART"})
+POWER_COOLDOWN_SECONDS = 10.0
+
+_power_lock = threading.Lock()
+_power_in_flight = False
+_last_power_action_ts = 0.0
+
 ALLOWED_COMMANDS: frozenset[str] = frozenset(
     {
         *_SIMPLE_PRESS_COMMANDS.keys(),
         *_DIRECTIONAL_MOUSE_OFFSETS.keys(),
         *_HOTKEY_COMMANDS.keys(),
         *_MOUSE_CLICK_COMMANDS.keys(),
+        *POWER_COMMANDS,
         "MOUSE_MOVE",
         "SCROLL",
     }
@@ -83,6 +96,98 @@ def _clamp(value: float, limit: float) -> float:
 
 def _error(message: str, status_code: int = 400) -> tuple[dict[str, Any], int]:
     return {"success": False, "message": message}, status_code
+
+
+def reset_power_state() -> None:
+    """Reset power rate-limit and in-flight state (intended for tests)."""
+    global _power_in_flight, _last_power_action_ts
+    with _power_lock:
+        _power_in_flight = False
+        _last_power_action_ts = 0.0
+
+
+def _trigger_windows_sleep() -> bool:
+    """Invoke Win32 SetSuspendState(Hibernate=False, Force=False, DisableWake=False)."""
+    powrprof = ctypes.WinDLL("powrprof", use_last_error=True)
+    result = powrprof.SetSuspendState(False, False, False)
+    return bool(result)
+
+
+def _run_fixed_windows_shutdown(args: list[str]) -> tuple[bool, str]:
+    """Run fixed Windows shutdown.exe arguments without shell expansion."""
+    proc = subprocess.run(
+        args,
+        capture_output=True,
+        text=True,
+        shell=False,
+        check=False,
+        timeout=10,
+    )
+    if proc.returncode == 0:
+        return True, ""
+    return False, (proc.stderr or proc.stdout or "shutdown command failed").strip()
+
+
+def prepare_power_command(cmd: str) -> tuple[bool, dict[str, Any], int]:
+    """Validate platform and rate-limit/duplicate guards for a power command."""
+    global _power_in_flight, _last_power_action_ts
+    if cmd not in POWER_COMMANDS:
+        resp, code = _error("Unknown command", 400)
+        return False, resp, code
+
+    if sys.platform != "win32":
+        resp, code = _error("Power controls are only supported on Windows", 501)
+        return False, resp, code
+
+    now = time.monotonic()
+    with _power_lock:
+        if _power_in_flight:
+            resp, code = _error("A power command is already in progress", 429)
+            return False, resp, code
+        if _last_power_action_ts > 0.0 and (now - _last_power_action_ts) < POWER_COOLDOWN_SECONDS:
+            resp, code = _error("Power command rate limit exceeded; please wait", 429)
+            return False, resp, code
+        _power_in_flight = True
+        _last_power_action_ts = now
+
+    return True, {"success": True, "command": cmd, "status": "acknowledged"}, 200
+
+
+def execute_power_operation(cmd: str) -> tuple[dict[str, Any], int]:
+    """Execute a pre-validated fixed Windows power operation."""
+    global _power_in_flight
+    try:
+        if cmd == "SLEEP":
+            ok = _trigger_windows_sleep()
+            if not ok:
+                logger.error("Windows sleep API returned failure")
+                return _error("Failed to put laptop to sleep", 500)
+            logger.info("Power operation completed: %s", cmd)
+            return {"success": True, "command": cmd}, 200
+
+        if cmd == "SHUTDOWN":
+            ok, err_detail = _run_fixed_windows_shutdown(["shutdown", "/s", "/t", "2"])
+            if not ok:
+                logger.error("Windows shutdown failed: %s", err_detail)
+                return _error("Failed to initiate shutdown", 500)
+            logger.info("Power operation initiated: %s", cmd)
+            return {"success": True, "command": cmd}, 200
+
+        if cmd == "RESTART":
+            ok, err_detail = _run_fixed_windows_shutdown(["shutdown", "/r", "/t", "2"])
+            if not ok:
+                logger.error("Windows restart failed: %s", err_detail)
+                return _error("Failed to initiate restart", 500)
+            logger.info("Power operation initiated: %s", cmd)
+            return {"success": True, "command": cmd}, 200
+
+        return _error("Unknown command", 400)
+    except Exception:
+        logger.exception("Unexpected error executing power command %s", cmd)
+        return _error("Power command execution failed", 500)
+    finally:
+        with _power_lock:
+            _power_in_flight = False
 
 
 def execute_command(payload: Any) -> tuple[dict[str, Any], int]:
@@ -135,6 +240,12 @@ def execute_command(payload: Any) -> tuple[dict[str, Any], int]:
 
         elif cmd in _HOTKEY_COMMANDS:
             pyautogui.hotkey(*_HOTKEY_COMMANDS[cmd], _pause=False)
+
+        elif cmd in POWER_COMMANDS:
+            ok, prep_resp, prep_code = prepare_power_command(cmd)
+            if not ok:
+                return prep_resp, prep_code
+            return execute_power_operation(cmd)
 
         return {"success": True, "command": cmd}, 200
 

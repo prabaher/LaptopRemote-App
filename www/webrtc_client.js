@@ -125,6 +125,7 @@
             this.reconnectOnForeground = false;
             this.isScanning = false;
             this.isPairing = false;
+            this.expectedPowerDisconnect = null;
             this.reconnectTimer = null;
             this.keepaliveTimer = null;
             this.backoffMs = 1000;
@@ -218,10 +219,26 @@
             try {
                 const result = await scanner.scan();
                 if (!result || result.cancelled || !result.content) {
-                    return { cancelled: true, payload: null };
+                    return { cancelled: true, payload: null, timings: null };
                 }
+
+                const valStart = (global.performance && typeof global.performance.now === "function")
+                    ? global.performance.now()
+                    : Date.now();
                 const payload = parseAndValidateQRPayload(result.content);
-                return { cancelled: false, payload };
+                const valEnd = (global.performance && typeof global.performance.now === "function")
+                    ? global.performance.now()
+                    : Date.now();
+
+                const timings = {
+                    cameraStartupMs: Number(result.cameraStartupMs || 0),
+                    qrDetectionMs: Number(result.qrDetectionMs || 0),
+                    payloadValidationMs: Math.max(0, Math.round((valEnd - valStart) * 100) / 100)
+                };
+                console.info(
+                    `[LaptopRemoteRTC] QR timings: cameraStartupMs=${timings.cameraStartupMs} qrDetectionMs=${timings.qrDetectionMs} payloadValidationMs=${timings.payloadValidationMs}`
+                );
+                return { cancelled: false, payload, timings };
             } finally {
                 this.isScanning = false;
             }
@@ -572,6 +589,26 @@
             }
         }
 
+        markExpectedPowerDisconnect(action) {
+            this.expectedPowerDisconnect = action || "POWER";
+        }
+
+        _consumeExpectedPowerDisconnect() {
+            const action = this.expectedPowerDisconnect;
+            if (!action) return false;
+            this.expectedPowerDisconnect = null;
+            this.manualDisconnect = true;
+            this.active = false;
+            this._cleanupTransportOnly();
+            const labels = {
+                SLEEP: "Laptop entered sleep mode (disconnected)",
+                SHUTDOWN: "Laptop is shutting down (disconnected)",
+                RESTART: "Laptop is restarting (disconnected)"
+            };
+            this._emitStatus("disconnected", labels[action] || "Laptop disconnected");
+            return true;
+        }
+
         sendCommand(command, extraData = {}) {
             return new Promise((resolve, reject) => {
                 if (!this.isChannelOpen()) {
@@ -675,6 +712,7 @@
                 clearInterval(this.keepaliveTimer);
                 this.keepaliveTimer = null;
                 this.ws = null;
+                if (this._consumeExpectedPowerDisconnect()) return;
                 if (!this.manualDisconnect && this.active && !this.isBackgrounded) {
                     this._scheduleReconnect("Signaling disconnected");
                 }
@@ -700,10 +738,13 @@
                 } catch (_) {}
             } else if (msg.type === "peer_left") {
                 this._closePeer();
+                if (this._consumeExpectedPowerDisconnect()) return;
                 this._emitStatus("waiting", "Laptop disconnected; waiting...");
             } else if (msg.type === "error") {
                 if (msg.message === "Unauthorized device" || msg.message === "Device access revoked") {
                     this.disconnect(true);
+                    this._emitStatus("auth_failed", msg.message);
+                    return;
                 }
                 this._emitStatus("error", msg.message || "Signaling error");
             }
@@ -751,8 +792,9 @@
             channel.onclose = () => {
                 if (this.channel !== channel) return;
                 this.authenticated = false;
+                if (this._consumeExpectedPowerDisconnect()) return;
                 if (this.active && !this.manualDisconnect && !this.isBackgrounded) {
-                    this._emitStatus("connecting", "DataChannel closed; reconnecting...");
+                    this._emitStatus("reconnecting", "DataChannel closed; reconnecting...");
                 }
             };
 
@@ -772,7 +814,7 @@
 
                 if (data.type === "auth_error") {
                     this.disconnect(true);
-                    this._emitStatus("error", data.message || "Authentication failed");
+                    this._emitStatus("auth_failed", data.message || "Authentication failed");
                     return;
                 }
 
@@ -802,6 +844,12 @@
 
             pc.onconnectionstatechange = () => {
                 if (this.pc !== pc) return;
+                if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+                    if (this.expectedPowerDisconnect) {
+                        this._consumeExpectedPowerDisconnect();
+                        return;
+                    }
+                }
                 if (pc.connectionState === "failed") {
                     this._closePeer();
                     if (this.active && !this.manualDisconnect && !this.isBackgrounded) {
@@ -838,7 +886,7 @@
             clearTimeout(this.reconnectTimer);
             const delay = this.backoffMs;
             this.backoffMs = Math.min(this.backoffMs * 2, 30000);
-            this._emitStatus("connecting", `${reason}. Retrying in ${Math.round(delay / 1000)}s...`);
+            this._emitStatus("reconnecting", `${reason}. Retrying in ${Math.round(delay / 1000)}s...`);
             this.reconnectTimer = setTimeout(() => {
                 this._openSignaling();
             }, delay);

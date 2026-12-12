@@ -27,6 +27,9 @@ android/local.properties
 *.dex
 *.jks
 *.keystore
+*.p12
+keystore.properties
+android/keystore.properties
 .idea/
 
 # Local secrets & runtime state

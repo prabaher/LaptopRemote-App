@@ -148,7 +148,7 @@ test("QR scanner handles success, cancellation, and invalid QR payloads", async 
         expires_at: Math.floor(Date.now() / 1000) + 120
     });
 
-    let nextScan = { cancelled: false, content: validQr };
+    let nextScan = { cancelled: false, content: validQr, cameraStartupMs: 120, qrDetectionMs: 85 };
     const qrPlugin = {
         scan: async () => nextScan
     };
@@ -158,6 +158,9 @@ test("QR scanner handles success, cancellation, and invalid QR payloads", async 
     const ok = await client.scanQRCode();
     assert.equal(ok.cancelled, false);
     assert.equal(ok.payload.pairing_id, "pair_1234");
+    assert.equal(ok.timings.cameraStartupMs, 120);
+    assert.equal(ok.timings.qrDetectionMs, 85);
+    assert.equal(typeof ok.timings.payloadValidationMs, "number");
 
     nextScan = { cancelled: true, content: null };
     const cancelled = await client.scanQRCode();

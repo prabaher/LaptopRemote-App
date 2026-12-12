@@ -24,7 +24,12 @@ from aiortc import RTCPeerConnection, RTCSessionDescription
 from aiortc.sdp import candidate_from_sdp
 
 from auth_manager import DeviceStore, PairingManager, PairingSession, sign_host_challenge
-from command_executor import execute_command
+from command_executor import (
+    POWER_COMMANDS,
+    execute_command,
+    execute_power_operation,
+    prepare_power_command,
+)
 from rtc_config import build_aiortc_config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -224,6 +229,25 @@ class WebRTCAgent:
 
             if data.get("type") == "ping":
                 self._send_channel_json(channel, {"type": "pong"})
+                return
+
+            cmd = data.get("cmd")
+            if isinstance(cmd, str) and cmd in POWER_COMMANDS:
+                ok, ack_payload, _status_code = prepare_power_command(cmd)
+                if "req_id" in data:
+                    ack_payload = {**ack_payload, "req_id": data["req_id"]}
+                self._send_channel_json(channel, ack_payload)
+                if not ok:
+                    logger.warning("Power action %s rejected for device %s", cmd, device_id)
+                    return
+                logger.info("Power action %s acknowledged for device %s", cmd, device_id)
+                loop = asyncio.get_running_loop()
+
+                async def _run_power_after_flush() -> None:
+                    await asyncio.sleep(0.05)
+                    await loop.run_in_executor(None, execute_power_operation, cmd)
+
+                asyncio.create_task(_run_power_after_flush())
                 return
 
             loop = asyncio.get_running_loop()

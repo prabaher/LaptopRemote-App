@@ -1,194 +1,167 @@
 # Laptop Remote
 
-A lightweight remote-control system for a Windows laptop. It supports a
-local-only Flask test server and authenticated cross-network WebRTC DataChannel
-control (with WebSocket signaling designed for Render).
+![Laptop Remote Logo](static/logo.png)
+
+A secure, peer-to-peer remote-control system for controlling a Windows laptop from an Android phone over the internet — **without screen mirroring, video streaming, or audio streaming**.
+
+Official Brand Palette (**NEON TEAL**): Black (`#010505`), Deep Teal (`#123232`), Dark Teal (`#184140`), Teal (`#266261`), Medium Teal (`#3F9D9D`), Neon Cyan (`#59DCDC`).
+
+---
+
+## Table of Contents
+- [Features](#features)
+- [Architecture Overview](#architecture-overview)
+- [Technology Stack](#technology-stack)
+- [How It Works](#how-it-works)
+- [Android Installation](#android-installation)
+- [Windows Agent Installation](#windows-agent-installation)
+- [Device Pairing](#device-pairing)
+- [Render Signaling Server Deployment](#render-signaling-server-deployment)
+- [Security Architecture](#security-architecture)
+- [Troubleshooting](#troubleshooting)
+- [Known Limitations](#known-limitations)
+- [Screenshots](#screenshots)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License](#license)
+
+---
 
 ## Features
+- **Touchpad & Mouse**: 1-finger relative movement, tap-to-click, 2-finger scroll, directional mouse nudges, left/right/double click.
+- **Media & Volume**: Play/Pause, Next Track, Previous Track, Volume Up, Volume Down.
+- **Window & Navigation**: Arrow keys, Minimize All (`Win+M`), Restore (`Win+Shift+M`), `Alt+Tab`.
+- **Windows Power Controls**: Confirmation-protected Sleep, Restart, and Shut Down with duplicate-request and rate-limit protection.
+- **Cross-Network Connectivity**: WebRTC DataChannel peer-to-peer communication with STUN discovery and optional TURN fallback.
+- **Windows System Tray Agent**: Background runner (`pystray`) with single-instance lock, pairing dialog, device revocation, and signaling URL configuration.
+- **Security-First Design**: QR + 6-digit PIN pairing, Ed25519 self-certifying host identity, Android Keystore AES-256-GCM credential encryption, and strict command allowlisting.
 
-- Media controls: play/pause, previous track, next track, and volume up/down
-- Keyboard arrow controls
-- Mouse touchpad, directional nudges, left/right/double click, and scrolling
-- Minimize all windows, restore windows, and Alt+Tab
-- QR code + one-time PIN device pairing
-- Authenticated WebRTC DataChannel transport (no screen, video, or audio streaming)
-- Device management (list, revoke, remove all) and automatic reconnection
+---
 
-## Requirements
-
-- Windows (for the laptop agent)
-- Python 3.9 or newer
-
-## Setup
-
-1. Create and activate a virtual environment:
-
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
-
-2. Install dependencies:
-
-   ```powershell
-   pip install -r requirements.txt
-   ```
-
-## Pairing Workflow (QR + PIN)
-
-### Option A: Windows System Tray (Recommended)
-
-Run the Windows background tray application:
-
-```powershell
-$env:SIGNALING_URL = "wss://your-signaling-service.onrender.com"
-python tray_app.py
-```
-
-If `SIGNALING_URL` is not set, the tray app prompts once and saves it in
-`%APPDATA%\LaptopRemote\config.json`. A single-instance lock
-(`%APPDATA%\LaptopRemote\agent.lock`) prevents duplicate instances.
-
-Tray menu:
-- **Start Remote Access** / **Stop Remote Access**
-- **Show Status** (connection state, self-certifying `room_id`, device count)
-- **Pair New Device** (displays temporary QR code and one-time 6-digit PIN)
-- **Manage Paired Devices** (list, revoke, or remove all devices)
-- **Exit** (graceful shutdown)
-
-### Option B: CLI Mode
-
-1. Start the signaling server locally (or use your Render WSS URL):
-
-   ```powershell
-   python signaling_server.py
-   ```
-
-2. Start the Windows agent in pairing mode (no `ROOM_ID` env var needed; the
-   agent derives its self-certifying `room_id` from its Ed25519 host key):
-
-   ```powershell
-   $env:SIGNALING_URL = "ws://127.0.0.1:8765"
-   python webrtc_agent.py --pair
-   ```
-
-   The console displays a QR code, the QR JSON payload (for browser testing),
-   and a cryptographically random 6-digit one-time PIN (valid for 180 seconds,
-   max 5 failed attempts).
-
-3. In the client UI, paste/scan the QR payload and enter the 6-digit PIN, then
-   click **Pair Device**.
-4. Once paired, future connections use the stored `device_id` and
-   `device_token` via **Connect WebRTC** without requiring a new PIN.
-
-## Authentication Architecture
-
-- **Self-Certifying Ed25519 Host Identity**:
-  - On first run, each Windows installation generates an **Ed25519** keypair
-    and persists the private key in `%APPDATA%\LaptopRemote\paired_devices.json`
-    (`0o600` where supported). If missing or corrupted, a new keypair is safely
-    generated without discarding paired devices (existing devices would need
-    to re-pair to the new `room_id`).
-  - The host's `room_id` is deterministically derived as
-    `SHA256(host_pubkey_raw).hexdigest()[:32]`.
-  - On every signaling connection, `signaling_server.py` issues a fresh
-    30-second, single-use, connection-bound `challenge` nonce. The Windows
-    agent signs `["laptop-remote-host-auth-v1", challenge, room_id]` with its
-    Ed25519 private key. Multiple independent Windows installations operate in
-    separate rooms without any shared secret or database.
-- **QR + PIN Pairing Protocol**: Out-of-Band Authenticated Ephemeral ECDH
-  (`P-256`) + `HKDF-SHA256` + `HMAC-SHA256` key confirmation + `AES-256-GCM`
-  token wrapping.
-- **Why this design**: Android WebView and browser `WebCrypto` natively provide
-  `ECDH (P-256)`, `HKDF`, `HMAC-SHA256`, and `AES-GCM` without bundling
-  third-party JS PAKE libraries (such as SPAKE2 or OPAQUE). Because the QR code
-  delivers the host's ephemeral public key and `pairing_id` out-of-band, an
-  eavesdropper cannot perform offline PIN guessing against captured traffic.
-- **Signaling Authorization**: The Windows agent registers SHA-256 hashes of
-  authorized tokens with `signaling_server.py`. Unauthenticated clients are
-  rejected before SDP/ICE exchange.
-- **DataChannel Defense-in-Depth**: `webrtc_agent.py` requires a DataChannel
-  `auth` handshake and re-verifies both revocation and expiration before every
-  command reaches `command_executor.py`.
-
-## Token Lifecycle & Device Management
-
-- **Storage**: Windows persists only SHA-256 token hashes in
-  `%APPDATA%\LaptopRemote\paired_devices.json` (overridable via
-  `LAPTOP_REMOTE_STORE_PATH`). Plaintext tokens are never stored on the Windows
-  host or signaling server.
-- **Expiration**: Tokens expire after 90 days by default.
-- **CLI Device Management**:
-
-  ```powershell
-  python webrtc_agent.py --list-devices
-  python webrtc_agent.py --revoke <DEVICE_ID>
-  python webrtc_agent.py --remove-all-devices
-  ```
-
-## Security Assumptions & Known Limitations
-
-- **Use WSS in production**: Signaling must run over `wss://` (TLS, provided
-  by Render) in production. `WebCrypto` in browsers also requires a secure
-  context (`https://` or `localhost`).
-- **QR secrecy during pairing**: Anyone who photographs or intercepts the
-  temporary QR payload *and* knows the PIN before pairing completes could
-  claim the single-use pairing session.
-- **Client token storage**: The browser test UI currently uses `localStorage`;
-  Phase 5 (Capacitor Android app) will move client credentials to native
-  Android Keystore/Preferences storage.
-- **Windows session limits**: PyAutoGUI cannot interact with UAC prompts,
-  elevated windows, or a locked/sleeping desktop.
-
-## Local Testing & Automated Tests
-
-Run all Phase 1, Phase 2, and Phase 3 tests:
-
-```powershell
-python -m unittest discover -s tests -v
-```
-
-Start the local-only Flask test server (`127.0.0.1:5000`, `debug=False`):
-
-```powershell
-python app.py
-```
-
-## Windows Packaging Preparation (PyInstaller)
-
-`laptop_remote.spec` is prepared for future Windows `--noconsole` executable
-packaging (`pyinstaller laptop_remote.spec`). Configuration and credentials are
-stored under `%APPDATA%\LaptopRemote\` (`config.json`, `paired_devices.json`,
-`agent.lock`) so the executable does not write to its installation directory.
-
-## Project Structure
+## Architecture Overview
 
 ```text
-.
-├── app.py                        # Local Flask server (127.0.0.1:5000, debug=False)
-├── agent_controller.py           # Background thread lifecycle controller
-├── auth_manager.py               # Ed25519 host identity, pairing & DeviceStore
-├── command_executor.py           # Validated PyAutoGUI command executor
-├── instance_lock.py              # Single-instance OS file lock
-├── rtc_config.py                 # Env-configurable STUN/TURN ICE settings
-├── signaling_server.py           # Render-ready authorized WebSocket signaling
-├── tray_app.py                   # Windows pystray background application
-├── tray_ui.py                    # Tkinter dialogs (Status, QR+PIN, Devices)
-├── webrtc_agent.py               # Windows asyncio WebRTC agent & device CLI
-├── laptop_remote.spec            # PyInstaller --noconsole build spec
-├── render.yaml                   # Render deployment blueprint (not yet deployed)
-├── requirements.txt              # Full Python dependencies
-├── requirements-signaling.txt    # Minimal dependencies for Render signaling
-├── generate_qr.py                # Terminal QR code generator
-├── tests/
-│   ├── test_command_executor.py  # Phase 1 unit tests
-│   ├── test_phase2_webrtc.py     # Phase 2 unit tests
-│   ├── test_phase3_auth.py       # Phase 3 & 3.4 security tests
-│   └── test_phase4_tray.py       # Phase 4 tray, lock & lifecycle tests
-├── templates/
-│   └── remote.html               # Remote-control page
-└── static/
-    ├── app.js                    # UI logic (WebRTC + local HTTP fallback)
-    ├── webrtc_client.js          # WebCrypto pairing & WebRTC DataChannel client
-    └── style.css                 # Interface styling
++-------------------+        WSS Signaling        +-----------------------+
+|   Android App     | <-------------------------> |  Signaling Server     |
+|  (Capacitor 6)    |   SDP / ICE / Challenge     |  (Render / WebSocket) |
++-------------------+                             +-----------------------+
+         ^                                                    ^
+         |            WebRTC DataChannel (DTLS/SCTP)          |
+         +------------------- Direct P2P ---------------------+
+                      (Authenticated Commands)                |
+                                                              v
+                                                  +-----------------------+
+                                                  |  Windows Tray Agent   |
+                                                  |  (aiortc + PyAutoGUI) |
+                                                  +-----------------------+
 ```
+
+- **Signaling Server (`signaling_server.py`)**: Forwards connection setup (`join`, `offer`, `answer`, `ice_candidate`, `pair_*`) and enforces host Ed25519 challenge-response + device token hash checks. Never sees remote-control commands or private keys.
+- **Windows Agent (`webrtc_agent.py`, `tray_app.py`, `command_executor.py`)**: Runs in the Windows system tray, maintains a persistent Ed25519 host identity (`room_id = SHA256(host_pubkey)[:32]`), authenticates every DataChannel session, and dispatches allowlisted actions via `command_executor.py`.
+- **Android Client (`templates/remote.html`, `static/`, `android/`)**: Vanilla HTML/CSS/JS wrapped in Capacitor 6 (`com.laptopremote.app`) with native ZXing QR scanning, Android Keystore AES-256-GCM storage, and native Android 12+ SplashScreen support.
+
+---
+
+## Technology Stack
+- **Android**: Capacitor 6, Java (`SecureCredentialPlugin`, `QrScannerPlugin`), ZXing Android Embedded (`4.3.0`), `androidx.core:core-splashscreen`.
+- **Frontend**: Vanilla HTML5, CSS3, JavaScript (no framework build step).
+- **Windows Agent**: Python 3.12+, `aiortc`, `websockets`, `cryptography`, `PyAutoGUI`, `pystray`, `Pillow`, `qrcode`.
+- **Signaling**: Python `websockets` + `cryptography` (deployed on Render).
+
+---
+
+## How It Works
+1. **Host Identity**: On first run, the Windows agent generates an Ed25519 keypair and derives its deterministic `room_id`.
+2. **Pairing**: Clicking **Pair New Device** in the Windows tray generates a 180-second pairing session (ephemeral ECDH P-256 key + 6-digit random PIN + QR payload).
+3. **Key Exchange**: The Android app scans the QR code, derives shared keys using `ECDH + HKDF-SHA256(pairing_id, PIN)`, exchanges key-confirmation HMACs, and receives an AES-256-GCM wrapped `device_token`.
+4. **Remote Control**: When connecting, both peers authenticate via the signaling server and open an encrypted WebRTC DataChannel. The phone sends a `{type: "auth", device_id, device_token}` message before any control command is accepted.
+
+---
+
+## Android Installation
+See [docs/INSTALLATION.md](docs/INSTALLATION.md) for full APK installation, verification (SHA-256), and local build instructions.
+
+---
+
+## Windows Agent Installation
+1. Install Python 3.12+ on Windows and create a virtual environment:
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+2. Start the Windows system tray agent:
+   ```powershell
+   .\.venv\Scripts\pythonw.exe tray_app.py
+   ```
+   (Or `.\.venv\Scripts\python.exe tray_app.py` to view console logs.)
+3. In the tray menu, select **Change Signaling URL** and enter your `wss://` signaling server URL (e.g. `wss://your-app.onrender.com`), then click **Start Remote Access**.
+
+> **Local-only Flask test mode**: `app.py` binds strictly to `127.0.0.1:5000` with `debug=False` for local UI testing only. Never expose `app.py` publicly.
+
+---
+
+## Device Pairing
+1. Ensure the Windows agent is running (**Start Remote Access**).
+2. In the tray menu, click **Pair New Device** to display the QR code and 6-digit PIN.
+3. On Android, open **Settings → Scan QR**, scan the code, enter the 6-digit PIN, and tap **Pair Device**.
+4. Return to **Home** and tap **Connect WebRTC**.
+
+---
+
+## Render Signaling Server Deployment
+1. Push this repository to GitHub (excluding local secrets/keystores — `.gitignore` is pre-configured).
+2. Create a new **Web Service** on Render using [render.yaml](render.yaml):
+   - **Build Command**: `pip install -r requirements-signaling.txt`
+   - **Start Command**: `python signaling_server.py`
+   - **Health Check Path**: `/health`
+3. Render automatically terminates TLS and sets `PORT`; `signaling_server.py` binds to `0.0.0.0:$PORT`.
+4. Optionally configure `STUN_URLS`, `TURN_URLS`, `TURN_USERNAME`, and `TURN_CREDENTIAL` on Windows if restrictive NATs require a TURN relay.
+
+---
+
+## Security Architecture
+- **Host Authentication**: Ed25519 keypair stored locally on Windows; self-certifying `room_id = SHA256(pubkey)[:32]`; single-use, short-lived WebSocket challenges bound to the connection.
+- **Device Pairing**: Ephemeral ECDH P-256 + HKDF-SHA256 bound to `pairing_id` and 6-digit CSPRNG PIN, mutual HMAC key confirmation, AES-256-GCM token wrapping, max 5 failed PIN attempts, and connection-flood limits.
+- **Credential Storage**: Android encrypts credentials using an Android Keystore AES-256-GCM key (`SecureCredentialPlugin.java`); Windows stores only SHA-256 token hashes in `paired_devices.json` with restrictive ACLs (`icacls`).
+- **Command Execution**: `command_executor.py` enforces a strict allowlist, finite bounds checking, PyAutoGUI failsafe, and fixed Win32/OS calls for `SLEEP`, `SHUTDOWN`, and `RESTART` with a 10-second cooldown.
+- **Transport**: Android WebView enforces `https://` scheme and blocks cleartext `ws://` signaling URLs.
+
+See [SECURITY.md](SECURITY.md) for vulnerability reporting and security policy details.
+
+---
+
+## Troubleshooting
+- **Android says `ws://` is blocked**: Android's HTTPS WebView requires a `wss://` signaling URL (e.g. Render).
+- **WebRTC stays in `Connecting`**: Symmetric NAT or strict corporate/mobile firewalls may block direct P2P; configure a TURN server via `TURN_URLS`, `TURN_USERNAME`, and `TURN_CREDENTIAL`.
+- **Camera permission denied**: Grant Camera permission in Android App Settings to scan pairing QR codes, or paste the QR payload manually in Settings.
+
+---
+
+## Known Limitations
+- **No Wake-on-LAN**: Putting the laptop to Sleep or Shutting Down disconnects the session; the laptop must be woken/powered on manually.
+- **Remote Keyboard**: Intentionally omitted in `v1.0.0`.
+- **Free-Tier Cold Starts**: Render's free tier may sleep after inactivity, causing the first connection attempt to take a few seconds while the signaling service wakes up.
+- **Optional TURN Relay**: Direct P2P works on most networks via STUN, but symmetric NATs require a user-configured TURN server.
+
+---
+
+## Screenshots
+> Release screenshots from a physical Android device should be added under `docs/screenshots/` prior to publishing the GitHub Release and Uptodown listing.
+
+---
+
+## Roadmap
+- `v1.0.0`: Initial public release (Touchpad, Media, Volume, Window Controls, Power Controls, QR+PIN Pairing, WebRTC DataChannel).
+- Future: Remote Keyboard, Windows installer/signed executable packaging, multi-monitor cursor scaling options.
+
+---
+
+## Contributing
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, test commands, and pull request guidelines.
+
+---
+
+## License
+This project's source code and documentation are licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 PRABAHER J`).
+
+> **Artwork Notice**: Visual branding and image assets (`logo.jpeg`, `s.jpeg`, `brand_logo.png`, `static/logo.png`, `www/logo.png`, and generated Android icon/splash PNGs) are excluded from the MIT License unless their ownership and redistribution permissions are explicitly confirmed. All third-party dependencies remain subject to their respective open-source licenses.
