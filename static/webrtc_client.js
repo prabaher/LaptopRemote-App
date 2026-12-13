@@ -12,6 +12,40 @@
         }
     ];
 
+    function sanitizeIceServers(rawServers) {
+        if (!Array.isArray(rawServers)) return [];
+        const valid = [];
+        for (const entry of rawServers) {
+            if (!entry || typeof entry !== "object") continue;
+            const rawUrls = Array.isArray(entry.urls)
+                ? entry.urls
+                : typeof entry.urls === "string"
+                  ? [entry.urls]
+                  : [];
+            const urls = rawUrls
+                .filter((u) => typeof u === "string" && /^(?:stuns?|turns?):[^\s]+$/i.test(u.trim()))
+                .map((u) => u.trim());
+            if (urls.length === 0) continue;
+            const out = { urls };
+            if (typeof entry.username === "string" && entry.username.trim()) {
+                out.username = entry.username.trim();
+            }
+            if (typeof entry.credential === "string" && entry.credential.trim()) {
+                out.credential = entry.credential.trim();
+            }
+            valid.push(out);
+        }
+        return valid;
+    }
+
+    function hasTurnServer(iceServers) {
+        return Array.isArray(iceServers) && iceServers.some((s) =>
+            Array.isArray(s.urls)
+                ? s.urls.some((u) => /^turns?:/i.test(u))
+                : typeof s.urls === "string" && /^turns?:/i.test(s.urls)
+        );
+    }
+
     const STORAGE_KEY = "lr_paired_credential_v1";
     const enc = new TextEncoder();
     const dec = new TextDecoder();
@@ -723,6 +757,16 @@
             if (!msg || typeof msg !== "object") return;
 
             if (msg.type === "joined") {
+                const signalingIce = sanitizeIceServers(msg.ice_servers);
+                if (signalingIce.length > 0 && this.config) {
+                    this.config.iceServers = signalingIce;
+                }
+                console.info(
+                    "[LaptopRemoteRTC] Joined room; iceServers=" +
+                        (this.config && this.config.iceServers ? this.config.iceServers.length : 0) +
+                        " turn=" +
+                        hasTurnServer(this.config ? this.config.iceServers : [])
+                );
                 if (msg.peer_present) {
                     await this._startPeerOffer();
                 } else {
@@ -830,7 +874,29 @@
                 }
             };
 
+            pc.onicegatheringstatechange = () => {
+                if (this.pc !== pc) return;
+                console.info("[LaptopRemoteRTC] ICE gathering state=" + pc.iceGatheringState);
+            };
+
+            pc.oniceconnectionstatechange = () => {
+                if (this.pc !== pc) return;
+                console.info("[LaptopRemoteRTC] ICE connection state=" + pc.iceConnectionState);
+            };
+
+            pc.onicecandidateerror = (event) => {
+                if (this.pc !== pc) return;
+                const code = event && event.errorCode !== undefined ? event.errorCode : "unknown";
+                const url = event && event.url ? event.url : "unknown";
+                console.warn("[LaptopRemoteRTC] ICE candidate error code=" + code + " url=" + url);
+            };
+
             pc.onicecandidate = (event) => {
+                if (event.candidate) {
+                    const candStr = String(event.candidate.candidate || "");
+                    const match = /\btyp\s+(\w+)/.exec(candStr);
+                    console.info("[LaptopRemoteRTC] Local ICE candidate type=" + (match ? match[1] : "unknown"));
+                }
                 if (event.candidate && this.ws && this.ws.readyState === WebSocket.OPEN) {
                     this.ws.send(
                         JSON.stringify({
@@ -844,6 +910,27 @@
 
             pc.onconnectionstatechange = () => {
                 if (this.pc !== pc) return;
+                console.info("[LaptopRemoteRTC] PeerConnection state=" + pc.connectionState);
+                if (pc.connectionState === "connected" && typeof pc.getStats === "function") {
+                    pc.getStats().then((stats) => {
+                        let selected = null;
+                        stats.forEach((report) => {
+                            if (report.type === "candidate-pair" && report.state === "succeeded" && (report.nominated || !selected)) {
+                                selected = report;
+                            }
+                        });
+                        if (selected) {
+                            const local = stats.get(selected.localCandidateId);
+                            const remote = stats.get(selected.remoteCandidateId);
+                            console.info(
+                                "[LaptopRemoteRTC] Selected ICE pair local=" +
+                                    (local ? local.candidateType : "unknown") +
+                                    " remote=" +
+                                    (remote ? remote.candidateType : "unknown")
+                            );
+                        }
+                    }).catch(() => {});
+                }
                 if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
                     if (this.expectedPowerDisconnect) {
                         this._consumeExpectedPowerDisconnect();

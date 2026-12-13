@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import re
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -17,10 +19,50 @@ from PIL import Image, ImageDraw
 from agent_controller import AgentController
 from auth_manager import DeviceStore
 from instance_lock import SingleInstanceLock
+import startup_manager
 from tray_ui import MainThreadUIDispatcher
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("tray_app")
+
+
+def default_log_path() -> Path:
+    env_path = os.environ.get("LAPTOP_REMOTE_LOG_PATH", "").strip()
+    if env_path:
+        return Path(env_path)
+    appdata = os.environ.get("APPDATA")
+    base = Path(appdata) if appdata else Path.home()
+    return base / "LaptopRemote" / "logs" / "agent.log"
+
+
+def configure_logging(log_path: Path | None = None) -> Path:
+    """Configure rotating file logging (safe in console=False windowed builds)."""
+    target = log_path if log_path is not None else default_log_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+    resolved_target = str(target.resolve())
+    has_file_handler = any(
+        isinstance(h, RotatingFileHandler) and getattr(h, "baseFilename", None) == resolved_target
+        for h in root_logger.handlers
+    )
+    if not has_file_handler:
+        file_handler = RotatingFileHandler(
+            target, maxBytes=1_048_576, backupCount=3, encoding="utf-8"
+        )
+        file_handler.setFormatter(fmt)
+        root_logger.addHandler(file_handler)
+
+    if sys.stdout is not None and not any(
+        isinstance(h, logging.StreamHandler) and not isinstance(h, RotatingFileHandler)
+        for h in root_logger.handlers
+    ):
+        stream_handler = logging.StreamHandler(sys.stdout)
+        stream_handler.setFormatter(fmt)
+        root_logger.addHandler(stream_handler)
+
+    return target
 
 _STATUS_COLORS: dict[str, str] = {
     "connected": "#22c55e",
@@ -146,11 +188,13 @@ class LaptopRemoteTrayApp:
         store: DeviceStore | None = None,
         instance_lock: SingleInstanceLock | None = None,
         config_path: Path | None = None,
+        startup_ops: Any = None,
     ) -> None:
         self.config_path = config_path
         resolved_url = signaling_url or load_signaling_url(self.config_path)
         self.store = store if store is not None else DeviceStore()
         self.instance_lock = instance_lock if instance_lock is not None else SingleInstanceLock()
+        self.startup_ops = startup_ops if startup_ops is not None else startup_manager
         self.controller = AgentController(
             signaling_url=resolved_url,
             store=self.store,
@@ -243,6 +287,29 @@ class LaptopRemoteTrayApp:
             self.controller.remove_all_devices,
         )
 
+    def is_startup_enabled(self) -> bool:
+        try:
+            return bool(self.startup_ops.is_startup_enabled())
+        except Exception:
+            return False
+
+    def toggle_startup(self, _icon: Any = None, _item: Any = None) -> bool:
+        new_state = not self.is_startup_enabled()
+        try:
+            result = bool(self.startup_ops.set_startup_enabled(new_state))
+            logger.info("Windows startup %s", "enabled" if result else "disabled")
+            if self.icon is not None:
+                self.icon.update_menu()
+            return result
+        except Exception as exc:
+            logger.exception("Failed to update Windows startup setting")
+            from tray_ui import show_error_dialog
+
+            self.ui_dispatcher.dispatch_async(
+                show_error_dialog, "Startup Setting Error", f"Could not update startup setting: {exc}"
+            )
+            return self.is_startup_enabled()
+
     def exit_app(self, _icon: Any = None, _item: Any = None) -> None:
         self.controller.stop()
         self.ui_dispatcher.stop()
@@ -267,6 +334,12 @@ class LaptopRemoteTrayApp:
             pystray.MenuItem("Change Signaling URL", self.change_signaling_url),
             pystray.MenuItem("Pair New Device", self.pair_new_device),
             pystray.MenuItem("Manage Paired Devices", self.manage_paired_devices),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "Start with Windows",
+                self.toggle_startup,
+                checked=lambda _item: self.is_startup_enabled(),
+            ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Exit", self.exit_app),
         )
@@ -300,8 +373,15 @@ class LaptopRemoteTrayApp:
 
 
 def main() -> None:
-    app = LaptopRemoteTrayApp()
-    raise SystemExit(app.run())
+    configure_logging()
+    try:
+        app = LaptopRemoteTrayApp()
+        raise SystemExit(app.run())
+    except SystemExit:
+        raise
+    except Exception:
+        logger.exception("Fatal error in Laptop Remote agent")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

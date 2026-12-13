@@ -13,7 +13,8 @@
 - [ ] Confirm open-source `LICENSE` file and copyright holder details.
 - [ ] Generate or load release keystore (`LAPTOP_REMOTE_KEYSTORE_*` env vars) and build `app-release.apk`.
 - [ ] Verify APK signature with `apksigner verify`.
-- [ ] Compute SHA-256 checksum of the signed APK.
+- [ ] Build `dist\LaptopRemote\LaptopRemote.exe` via PyInstaller and compile `dist\installer\LaptopRemote-Setup.exe` via Inno Setup 6.
+- [ ] Compute SHA-256 checksums of the signed APK and Windows installer.
 - [ ] Capture physical-device screenshots of Home, Touchpad, Controls, Settings, and Splash Screen.
 - [ ] Verify all automated Python and Node.js tests pass.
 - [ ] Tag release as `v1.0.0` (after approval).
@@ -24,7 +25,9 @@
 - **Version Tag**: `v1.0.0`
 - **Release Title**: `Laptop Remote v1.0.0 — Initial Public Release`
 - **APK Artifact**: `LaptopRemote-v1.0.0-release.apk`
-- **SHA-256 Checksum**: `<compute after signing app-release.apk>`
+- **APK SHA-256 Checksum**: `<compute after signing app-release.apk>`
+- **Windows Installer Artifact**: `LaptopRemote-Setup.exe`
+- **Windows Installer SHA-256 Checksum**: `<compute after compiling LaptopRemote.iss>`
 
 ---
 

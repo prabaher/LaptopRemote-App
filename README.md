@@ -84,6 +84,14 @@ See [docs/INSTALLATION.md](docs/INSTALLATION.md) for full APK installation, veri
 ---
 
 ## Windows Agent Installation
+
+### Option A — Windows Installer (`LaptopRemote-Setup.exe`, No Python Required)
+1. Download and run `LaptopRemote-Setup.exe` (installs per-user to `%LOCALAPPDATA%\Programs\Laptop Remote` without requiring administrator privileges).
+2. During setup, **Start Laptop Remote automatically when Windows starts** is enabled by default (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) and can be unchecked during installation or toggled later from the tray menu (**Start with Windows**).
+3. Launch **Laptop Remote** from the Start Menu. On first launch, enter your `wss://` signaling URL when prompted.
+4. Runtime configuration, paired devices, Ed25519 host identity, and rotating logs (`logs\agent.log`) are stored in `%APPDATA%\LaptopRemote\`. Uninstalling removes the application and startup entry while preserving `%APPDATA%\LaptopRemote\` pairing data.
+
+### Option B — Run or Build from Source
 1. Install Python 3.12+ on Windows and create a virtual environment:
    ```powershell
    python -m venv .venv

@@ -30,7 +30,7 @@ from command_executor import (
     execute_power_operation,
     prepare_power_command,
 )
-from rtc_config import build_aiortc_config
+from rtc_config import build_aiortc_config, sanitize_ice_servers
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("webrtc_agent")
@@ -107,6 +107,7 @@ class WebRTCAgent:
         self._stop_event = asyncio.Event()
         self._auth_lock = asyncio.Lock()
         self._on_status = on_status
+        self._signaling_ice_servers: list[dict[str, Any]] = []
 
         if enable_pairing:
             session = self.pairing_manager.start_pairing()
@@ -261,8 +262,51 @@ class WebRTCAgent:
         if getattr(channel, "readyState", None) == "open":
             channel.send(json.dumps(payload))
 
+    @staticmethod
+    def _summarize_sdp_candidates(sdp_text: str) -> dict[str, int]:
+        counts = {"host": 0, "srflx": 0, "relay": 0}
+        for line in sdp_text.splitlines():
+            if line.startswith("a=candidate:"):
+                parts = line.split()
+                if "typ" in parts:
+                    idx = parts.index("typ")
+                    if idx + 1 < len(parts) and parts[idx + 1] in counts:
+                        counts[parts[idx + 1]] += 1
+        return counts
+
+    @staticmethod
+    def _extract_candidate_type(candidate_str: str) -> str:
+        parts = candidate_str.split()
+        if "typ" in parts:
+            idx = parts.index("typ")
+            if idx + 1 < len(parts):
+                return parts[idx + 1]
+        return "unknown"
+
+    @staticmethod
+    async def _log_selected_ice_pair(pc: RTCPeerConnection) -> None:
+        try:
+            stats = await pc.getStats()
+            pair_stat = None
+            local_type = "unknown"
+            remote_type = "unknown"
+            for stat in stats.values():
+                if getattr(stat, "type", None) == "candidate-pair" and getattr(stat, "state", None) == "succeeded":
+                    if getattr(stat, "nominated", False) or pair_stat is None:
+                        pair_stat = stat
+            if pair_stat is not None:
+                local_stat = stats.get(getattr(pair_stat, "localCandidateId", ""))
+                remote_stat = stats.get(getattr(pair_stat, "remoteCandidateId", ""))
+                if local_stat is not None:
+                    local_type = getattr(local_stat, "candidateType", "unknown")
+                if remote_stat is not None:
+                    remote_type = getattr(remote_stat, "candidateType", "unknown")
+                logger.info("Selected ICE candidate pair: local=%s remote=%s", local_type, remote_type)
+        except Exception:
+            pass
+
     def _create_peer_connection(self) -> RTCPeerConnection:
-        pc = RTCPeerConnection(configuration=build_aiortc_config())
+        pc = RTCPeerConnection(configuration=build_aiortc_config(self._signaling_ice_servers))
 
         @pc.on("datachannel")
         def on_datachannel(channel: Any) -> None:
@@ -273,10 +317,23 @@ class WebRTCAgent:
             def on_message(message: Any) -> None:
                 asyncio.create_task(self.handle_datachannel_message(channel, message, auth_state))
 
+        @pc.on("icegatheringstatechange")
+        def on_icegatheringstatechange() -> None:
+            logger.info("ICE gathering state: %s", pc.iceGatheringState)
+
+        @pc.on("iceconnectionstatechange")
+        def on_iceconnectionstatechange() -> None:
+            state = pc.iceConnectionState
+            logger.info("ICE connection state: %s", state)
+            if state in ("failed", "disconnected"):
+                logger.warning("ICE connection transitioned to %s", state)
+
         @pc.on("connectionstatechange")
         async def on_connectionstatechange() -> None:
             state = pc.connectionState
             logger.info("WebRTC connection state: %s", state)
+            if state == "connected":
+                await self._log_selected_ice_pair(pc)
             if state in ("failed", "closed"):
                 if self.pc is pc:
                     await self.close_peer_connection()
@@ -358,7 +415,20 @@ class WebRTCAgent:
                         }
                     )
                 )
-            logger.info("Sent SDP answer for room=%s", self.room_id)
+            cand_counts = self._summarize_sdp_candidates(self.pc.localDescription.sdp)
+            logger.info(
+                "Sent SDP answer for room=%s (candidates host=%d srflx=%d relay=%d)",
+                self.room_id,
+                cand_counts["host"],
+                cand_counts["srflx"],
+                cand_counts["relay"],
+            )
+            has_turn = any(
+                any(u.lower().startswith(("turn:", "turns:")) for u in s.get("urls", []))
+                for s in self._signaling_ice_servers
+            )
+            if has_turn and cand_counts["relay"] == 0:
+                logger.warning("TURN configured but 0 relay candidates gathered; check TURN credentials or reachability")
 
         elif msg_type == "ice_candidate":
             if self.pc is None:
@@ -367,9 +437,11 @@ class WebRTCAgent:
             if not isinstance(candidate_data, dict):
                 return
             try:
+                cand_type = self._extract_candidate_type(str(candidate_data.get("candidate", "")))
                 candidate = _parse_ice_candidate(candidate_data)
                 if candidate is not None:
                     await self.pc.addIceCandidate(candidate)
+                    logger.info("Added remote ICE candidate type=%s", cand_type)
             except Exception:
                 logger.warning("Failed to add incoming ICE candidate")
 
@@ -379,7 +451,18 @@ class WebRTCAgent:
             self._emit_status("waiting", "Waiting for paired device")
 
         elif msg_type == "joined":
-            logger.info("Signaling event: %s (room=%s)", msg_type, self.room_id)
+            self._signaling_ice_servers = sanitize_ice_servers(msg.get("ice_servers"))
+            has_turn = any(
+                any(u.lower().startswith(("turn:", "turns:")) for u in s.get("urls", []))
+                for s in self._signaling_ice_servers
+            )
+            logger.info(
+                "Signaling event: %s (room=%s, ice_servers=%d, turn=%s)",
+                msg_type,
+                self.room_id,
+                len(self._signaling_ice_servers),
+                has_turn,
+            )
             self._emit_status("waiting", "Waiting for paired device")
 
         elif msg_type == "peer_joined":

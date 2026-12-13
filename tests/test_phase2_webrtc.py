@@ -261,7 +261,11 @@ class TestSignalingHub(unittest.IsolatedAsyncioTestCase):
                 "pairing_active": False,
             },
         )
-        self.assertEqual(host_ws.sent[-1], {"type": "joined", "room_id": self.room_id, "role": "host", "peer_present": False})
+        self.assertEqual(host_ws.sent[-1]["type"], "joined")
+        self.assertEqual(host_ws.sent[-1]["room_id"], self.room_id)
+        self.assertEqual(host_ws.sent[-1]["role"], "host")
+        self.assertEqual(host_ws.sent[-1]["peer_present"], False)
+        self.assertIn("ice_servers", host_ws.sent[-1])
 
         await hub._handle_join(
             client_ws,
@@ -274,7 +278,11 @@ class TestSignalingHub(unittest.IsolatedAsyncioTestCase):
                 "auth_token": token,
             },
         )
-        self.assertEqual(client_ws.sent[-1], {"type": "joined", "room_id": self.room_id, "role": "client", "peer_present": True})
+        self.assertEqual(client_ws.sent[-1]["type"], "joined")
+        self.assertEqual(client_ws.sent[-1]["room_id"], self.room_id)
+        self.assertEqual(client_ws.sent[-1]["role"], "client")
+        self.assertEqual(client_ws.sent[-1]["peer_present"], True)
+        self.assertIn("ice_servers", client_ws.sent[-1])
         self.assertEqual(host_ws.sent[-1], {"type": "peer_joined", "room_id": self.room_id, "role": "client", "mode": "control"})
 
         offer_msg = {"type": "offer", "room_id": self.room_id, "sdp": {"type": "offer", "sdp": "v=0"}}

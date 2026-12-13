@@ -17,10 +17,11 @@ def _install_tray_mocks() -> None:
         fake_pystray = types.ModuleType("pystray")
 
         class _FakeMenuItem:
-            def __init__(self, text, action=None, enabled=True) -> None:
+            def __init__(self, text, action=None, enabled=True, checked=None, **_kwargs) -> None:
                 self.text = text
                 self.action = action
                 self.enabled = enabled
+                self.checked = checked
 
         class _FakeMenu:
             SEPARATOR = "---"

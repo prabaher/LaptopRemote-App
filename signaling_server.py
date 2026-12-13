@@ -33,6 +33,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from websockets.server import WebSocketServerProtocol
 
+from rtc_config import get_ice_server_dicts
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("signaling_server")
 
@@ -401,10 +403,16 @@ class SignalingHub:
 
         other_role = "client" if role == "host" else "host"
         other_ws = room.get(other_role)
-        await self._send_json(
-            ws,
-            {"type": "joined", "room_id": room_id, "role": role, "peer_present": other_ws is not None},
-        )
+        joined_payload: dict[str, Any] = {
+            "type": "joined",
+            "room_id": room_id,
+            "role": role,
+            "peer_present": other_ws is not None,
+        }
+        # Distribute ICE/TURN configuration only to authenticated control-mode peers.
+        if role == "host" or mode == "control":
+            joined_payload["ice_servers"] = get_ice_server_dicts(role_label=role)
+        await self._send_json(ws, joined_payload)
         if other_ws is not None:
             await self._send_json(other_ws, {"type": "peer_joined", "room_id": room_id, "role": role, "mode": mode})
 

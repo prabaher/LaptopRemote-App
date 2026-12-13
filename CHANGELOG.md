@@ -7,7 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [1.0.0] - Unreleased (Release Candidate)
 
 ### Added
-- **Windows Tray Agent**: Background `pystray` application with Start/Stop, Status, Pair New Device, Manage Paired Devices, Change Signaling URL, and single-instance lock.
+- **Windows Tray Agent**: Background `pystray` application with Start/Stop, Status, Pair New Device, Manage Paired Devices, Change Signaling URL, Start with Windows (`HKCU` Run) toggle, rotating file logging (`%APPDATA%\LaptopRemote\logs\agent.log`), and single-instance lock.
+- **Windows Packaging & Installer**: PyInstaller onedir spec (`laptop_remote.spec`) with multi-resolution `laptop_remote.ico` and Inno Setup 6 script (`installer/LaptopRemote.iss`) for `LaptopRemote-Setup.exe`.
 - **Secure Pairing & Authentication**: QR code + 6-digit PIN pairing (ECDH P-256 + HKDF-SHA256 + HMAC + AES-256-GCM), Ed25519 self-certifying host identity and challenge-response signaling authentication, and 90-day revocable device tokens.
 - **WebRTC DataChannel Transport**: Cross-network peer-to-peer control using `aiortc` (Windows) and Android WebView WebRTC, with STUN discovery and configurable TURN fallback.
 - **Four-Tab Android App (Capacitor 6)**:
